@@ -360,3 +360,49 @@ This is a concrete upstream change to investigate with maintainers, not proof th
 These workflow changes are pending exact-head GitHub Actions validation. The last fully verified source head before this follow-up was `0f9f21a0f371f2bbcd78c3e63dec81c3dbbb36ec`; new run IDs must be recorded after the new commit completes.
 
 **Decision remains unchanged:** keep PR #62 Draft and Issue #13 open until the official CodeQL path-graph error is resolved or reviewed upstream, and all independent security and release gates are satisfied.
+
+
+## 16. 2026-11-29 — exact-head CI and SARIF verification
+
+Validated code/workflow commit: `d30f79859ce9accc7188643036c0368b85754d01`.
+
+### Java CI
+
+[Run 46226185238](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46226185238), job `141231666853`: **PASS**.
+
+- Temurin Java 17.0.21.1; PostgreSQL 16.16.
+- Flyway validated 17 migrations in the schema-upgrade fixture and applied the upgrade through V16; the main integration schema and migration guard completed successfully.
+- Maven: 173 tests, 0 failures, 0 errors, 0 skipped; `BUILD SUCCESS`.
+- Production-profile JAR smoke: actuator health, landing page, and register page CSRF token passed.
+- Docker image build passed.
+- New production-profile Docker runtime smoke passed against the ephemeral PostgreSQL service. Docker health reached `healthy`; actuator health, landing page, and register CSRF token checks passed inside the running container.
+- The JAR smoke now waits for process exit before reusing port 8080; the previous curl/grep broken-pipe warning was removed.
+
+### CodeQL
+
+[Run 46226185275](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46226185275): **FAIL CLOSED**.
+
+| Job | Job ID | Result |
+|---|---:|---|
+| Analyze Java security | `141231666789` | FAIL — 3 missing-start-node path-graph errors |
+| Isolated CSRF reproduction | `141231666944` | FAIL — 4 missing-start-node path-graph errors |
+| Publish validated CodeQL SARIF | `141232083870` | SKIPPED as required |
+
+Combined path-graph errors remain `edit`, `registerPage`, and `loginPage`. The isolated fixture reports `editSelfEdgeProbe`, `edit`, `registerPage`, and `loginPage`. The fixture's diagnostic query still serializes exactly four results; the official `java/csrf-unprotected-request-type` rule serializes zero results. The official rule remains enabled and was not suppressed.
+
+Toolchain: CodeQL Action v4.39.5, CLI 2.27.6, Java query pack 1.12.2. The fixture job now has `SecurityEvents: read` and no write permission; the token-permission log confirms this read-only scope.
+
+Artifacts were downloaded and parsed directly:
+- Combined triage artifact [15295564844](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46226185275/artifacts/15295564844): SARIF 2.1.0, official CSRF rule definition present, 11 results from other rules, 0 official CSRF results. Post-processed upload SARIF has 0 results. The interpretation log retains the three path-graph errors.
+- Isolated fixture artifact [15295393720](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46226185275/artifacts/15295393720): SARIF 2.1.0, 4 `growlab/csrf-namebased-self-edge-probe` results, 0 official CSRF results, and four path-graph errors in the interpretation log.
+- Both raw SARIF files report `executionSuccessful: true`. The path-graph errors are in CodeQL CLI logs and are not represented as error-level SARIF invocation notifications.
+
+### Git and repository controls
+
+- Main remains `084f85dcaf1b39553298da18e021b7cbd688c990`.
+- PR #62 remains OPEN · DRAFT · not merged; the code/workflow commit above is 32 commits ahead and 0 behind main.
+- Main's latest visible CodeQL run remains [45176815118](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/45176815118), workflow success but with the same three path-graph errors. Main's latest visible Java CI remains [39548204218](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/39548204218), from 2026-10-21 and therefore not a fresh main validation.
+- GitHub branch metadata reports `protected: false`; the repository rulesets collection is empty. Branch protection must be enabled by the repository owner before release. The detail endpoint is not accessible to this connection.
+- The only open upstream CodeQL PR found directly related to the query history is merged PR [#20083](https://github.com/github/codeql/pull/20083); no matching open upstream issue was found by the exact error/query search. No upstream issue was created.
+
+**Decision:** PR #62 remains Draft and Issue #13 remains open. The Docker runtime blocker is now closed for CI, but the official CodeQL path-graph blocker, branch protection, published-alert owner review, browser-session CSRF staging, webhook HMAC replay/idempotency/concurrency review, and W9 owner review remain open. No production deployment, real payment, artificial engagement, secrets, force push, or main write occurred.
