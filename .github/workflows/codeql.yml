@@ -134,10 +134,11 @@ jobs:
 
   csrf-minimal-repro:
     name: Isolated CSRF reproduction (SARIF only; upload disabled)
-    # This job never publishes alerts and therefore must not receive security-events: write.
+    # Read-only Code Scanning API access is needed by CodeQL Action; this job never publishes alerts.
     permissions:
       actions: read
       contents: read
+      security-events: read
     if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'chore/codeql-action-4.39.1-coordinated-20261115'
     runs-on: ubuntu-latest
     steps:

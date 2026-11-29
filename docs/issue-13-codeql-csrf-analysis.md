@@ -333,3 +333,30 @@ The CodeQL workflow now separates analysis from publication:
 - The first run also emitted a CodeQL Action API warning because the analysis job lacked `security-events: read`. Commit `870e5fed3d67eb837e11623cccbeea5f98ac8bc2` adds **read-only** `security-events: read` to the analysis job so CodeQL can access its API endpoints. It does not restore write access. The publisher job remains the only job with `security-events: write`.
 
 The intermediate run above does **not** validate commit `870e5fed` or this documentation follow-up. Fresh exact-head Java CI and CodeQL runs are required. Main remains `084f85dcaf1b39553298da18e021b7cbd688c990`; do not merge while the official path-graph errors and independent security gates remain unresolved.
+
+
+## 15. 2026-11-29 — upstream path-graph history and runtime CI follow-up
+
+### Upstream query history
+
+The exact Java query source in CodeQL CLI bundle 2.27.6 was fetched from the `codeql-cli/v2.27.6` tag. Its blobs remain:
+
+- `CsrfUnprotectedRequestTypeQuery.qll`: `80d100d3d9e11b538720bfb177639148d73074b6`.
+- `CsrfUnprotectedRequestType.ql`: `cf5c0b385ccf2ac006ba7befb930c705d9e4480a`.
+
+The relevant upstream history is [github/codeql PR #20083](https://github.com/github/codeql/pull/20083), merged on 2025-07-18 at commit `996de78a66ef2cbd0c78e72d2f230ca9694ff2ae` ("Java: Prune PathGraph for CsrfUnprotectedRequestType.ql"). That change introduced the forward/reverse-flow-pruned `relevantEdge` relation and changed the rule's path-graph `edges` predicate from raw `CallGraph::edges` to `relevantEdge`.
+
+In the current query, the name-based branch binds `sinkMethod = sourceMethod` and excludes database-update paths, while the path graph exposes only `relevantEdge`. The isolated diagnostic query adds the explicit same-node edge `pred = succ and unprotectedStateChange(pred, succ)`; on the existing fixture it serializes exactly four diagnostic results while the official query still logs missing-start-node errors and emits zero official CSRF results.
+
+This is a concrete upstream change to investigate with maintainers, not proof that PR #20083 is defective or that the fixture is exploitable. A repository-scoped GitHub issue search for the exact exporter error and query name returned no matching open issue. No upstream issue or PR was created by this automation.
+
+### CI hardening
+
+- The isolated fixture job now receives `security-events: read` only, to let CodeQL Action access read-only Code Scanning API metadata. It still has no `security-events: write`, keeps `upload: never`, and cannot publish alerts.
+- Java CI now tests the built production-profile Docker image as a running container against the existing ephemeral PostgreSQL 16 service. It waits for Docker health, then checks actuator health, the landing page, and the register page's CSRF token.
+- The JAR smoke test now writes HTML responses to files rather than piping `curl` into `grep -q`, and waits for the JAR process to exit before reusing port 8080 for the Docker runtime smoke. This also avoids the earlier benign curl broken-pipe warning.
+- The Docker runtime test uses only the CI PostgreSQL service and the existing test-only password; no repository secrets, external payment provider, production service, or persistent data are used.
+
+These workflow changes are pending exact-head GitHub Actions validation. The last fully verified source head before this follow-up was `0f9f21a0f371f2bbcd78c3e63dec81c3dbbb36ec`; new run IDs must be recorded after the new commit completes.
+
+**Decision remains unchanged:** keep PR #62 Draft and Issue #13 open until the official CodeQL path-graph error is resolved or reviewed upstream, and all independent security and release gates are satisfied.

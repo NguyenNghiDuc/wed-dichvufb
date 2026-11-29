@@ -56,15 +56,69 @@ jobs:
           DB_USERNAME: growlab
           DB_PASSWORD: testpass
         run: |
+          set -euo pipefail
           java -jar target/fbservice-0.0.1-SNAPSHOT.jar >/tmp/growlab-startup.log 2>&1 &
           APP_PID=$!
-          trap 'kill "$APP_PID" || true' EXIT
+          cleanup() {
+            kill "$APP_PID" 2>/dev/null || true
+            wait "$APP_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
           for i in {1..40}; do
             if curl -fsS http://127.0.0.1:8080/actuator/health >/tmp/health.json; then break; fi
             sleep 2
           done
           grep -q 'UP' /tmp/health.json || { cat /tmp/growlab-startup.log; exit 1; }
-          curl -fsS http://127.0.0.1:8080/ | grep -q GrowLab
-          curl -fsS http://127.0.0.1:8080/register | grep -q csrf
+          curl -fsS http://127.0.0.1:8080/ >/tmp/growlab-root.html
+          grep -q GrowLab /tmp/growlab-root.html
+          curl -fsS http://127.0.0.1:8080/register >/tmp/growlab-register.html
+          grep -q csrf /tmp/growlab-register.html
       - name: Validate Docker image
         run: docker build -t growlab-ci:latest .
+      - name: Run production Docker container health smoke
+        env:
+          DB_URL: jdbc:postgresql://127.0.0.1:5432/growlab_ci
+          DB_USERNAME: growlab
+          DB_PASSWORD: testpass
+        run: |
+          set -euo pipefail
+          docker run --detach --rm \
+            --name growlab-runtime-smoke \
+            --network host \
+            --health-cmd='wget -q --spider http://127.0.0.1:8080/actuator/health' \
+            --health-interval=2s \
+            --health-timeout=3s \
+            --health-start-period=10s \
+            --health-retries=30 \
+            -e SPRING_PROFILES_ACTIVE=prod \
+            -e DB_URL="$DB_URL" \
+            -e DB_USERNAME="$DB_USERNAME" \
+            -e DB_PASSWORD="$DB_PASSWORD" \
+            growlab-ci:latest
+          cleanup() {
+            docker stop growlab-runtime-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          health=""
+          for _ in {1..60}; do
+            health="$(docker inspect --format='{{.State.Health.Status}}' growlab-runtime-smoke 2>/dev/null || true)"
+            if [ "$health" = healthy ]; then break; fi
+            if [ "$health" = unhealthy ] || [ -z "$health" ]; then
+              docker inspect growlab-runtime-smoke || true
+              docker logs growlab-runtime-smoke || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$health" != healthy ]; then
+            docker inspect growlab-runtime-smoke || true
+            docker logs growlab-runtime-smoke || true
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:8080/actuator/health >/tmp/growlab-docker-health.json
+          grep -q 'UP' /tmp/growlab-docker-health.json
+          curl -fsS http://127.0.0.1:8080/ >/tmp/growlab-docker-root.html
+          grep -q GrowLab /tmp/growlab-docker-root.html
+          curl -fsS http://127.0.0.1:8080/register >/tmp/growlab-docker-register.html
+          grep -q csrf /tmp/growlab-docker-register.html
+          echo "Production-profile Docker runtime health smoke passed."
