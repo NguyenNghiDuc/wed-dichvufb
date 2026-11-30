@@ -7,11 +7,11 @@ This is a separate Maven/Spring Boot project used only by Issue #13. It is not a
 - Spring Boot 3.2.5 / Java 17.
 - Read-only GET handlers named `loginPage`, `registerPage`, and `edit`.
 - Negative control `viewLogin`.
-- Diagnostic-only `editSelfEdgeProbe`: a syntactic self-call is guarded by `Boolean.FALSE.booleanValue()`, which is always false and never executes. It tests whether a self-call in source is enough to change path-graph serialization.
+- Diagnostic-only `editSelfEdgeProbe`: a syntactic self-call is guarded by `Boolean.FALSE.booleanValue()`, which is always false and never executes. It tests whether a Java call-graph self-edge changes serialization.
 - A POST control protected by Spring Security's default CSRF filter.
-- No database, network integration, real account, credential, payment, or production data.
+- No database, external network integration, real account, credential, payment, or production data.
 
-The tests prove that the fixture GET endpoints return normally, including the diagnostic route, and that an unsafe POST rejects a missing CSRF token while accepting a test token.
+The fixture tests prove that the GET handlers return normally and that the unsafe POST rejects a missing CSRF token while accepting a test token. The GET handler names are heuristic candidates, not proof of an exploitable CSRF vulnerability.
 
 ## Local reproduction
 
@@ -21,16 +21,69 @@ From the repository root, with JDK 17 and Maven 3.8+:
 mvn -B --no-transfer-progress -f tools/codeql-csrf-repro/pom.xml verify
 ```
 
-The CodeQL workflow runs this independent Maven build in a separate database job with upload disabled. The combined analysis also compiles the application and fixture and retains raw plus post-processed SARIF for Issue #13 review.
+## Workflow isolation and publication boundary
 
-## Current differential result (2026-11-21)
+The CodeQL workflow deliberately uses separate databases:
 
-The official query source has a same-node name-based branch (`sinkMethod = sourceMethod`) but the path-graph `edges` relation only exposes `relevantEdge`, which requires a database-update `revFlow`. The name-based branch explicitly excludes database-update paths. This leaves the selected same-node finding out of the declared path graph and matches the CodeQL missing-start-node export error.
+1. `java-security` compiles only the GrowLab application.
+2. `csrf-minimal-repro` compiles only this fixture in a separate CodeQL database. It runs only for the dedicated PR branch and uses `upload: never`.
+3. The analysis job writes SARIF artifacts only after the path-graph log gate and SARIF metadata validation pass.
+4. A separate artifact-only publisher is the only job with `security-events: write`. It does not checkout or compile repository source and runs only after successful analysis; fork PRs are excluded.
 
-A diagnostic query pack in `queries/` adds a self-edge for `pred = succ and unprotectedStateChange(pred, succ)`. On PR #62 head `e00250286fab641bbc1c55ad3e43e731954faccd`, CodeQL run 44869100874 emitted four SARIF results for `growlab/csrf-namebased-self-edge-probe`; the official `java/csrf-unprotected-request-type` still emitted zero and the fail-closed gate failed. This is strong evidence for the path-graph edge omission, not proof that the read-only GET fixture handlers are exploitable.
+The analysis and fixture jobs are read-only with respect to Code Scanning. The fixture never publishes alerts. The official `java/csrf-unprotected-request-type` query remains enabled; it is not suppressed, renamed, or replaced.
 
-The earlier Java self-call control is not equivalent to a QL path-graph self-edge and is not treated as a counterexample. The diagnostic query runs only in the isolated fixture job with `upload: never`; it never publishes alerts.
+Toolchain on the latest validated PR head: CodeQL Action v4.39.5, pinned at `915412ff23e8b7659517e607487dbeae018f2934`; CodeQL CLI bundle 2.27.6; Java 17.
 
-The CodeQL workflow pins the same 2.27.5 Java bundle in both jobs. Only the publishing job has `security-events: write`; the isolated job remains read-only. Java CI run 44869100731 passed 173 tests on Java 17.0.21 with PostgreSQL 16.16, Flyway version guard, JAR health smoke, and Docker image build.
+## Exact-head evidence — 2026-11-29
 
-The read-only GET handlers are heuristic candidates, not proof of CSRF exploitability. Do not suppress `java/csrf-unprotected-request-type`, rename handlers to evade its heuristic, or weaken CSRF to obtain a clean report. This fixture is evidence gathering, not a security approval.
+- PR #62 head: `bc1b13dc4ae43b082cd26b806c93e6beaab318ed`.
+- Main/base: `084f85dcaf1b39553298da18e021b7cbd688c990`.
+- The validated executable/workflow change is `d30f79859ce9accc7188643036c0368b85754d01`; `bc1b13d` is the subsequent evidence-documentation commit.
+
+### Java CI
+
+[Run 46226502402](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46226502402), job `141232655774`: **PASS**.
+
+- Temurin Java 17.0.21.1 and PostgreSQL 16.16.
+- Flyway collision/version guards passed; 16 versioned migrations were checked, and the upgrade fixture validated 17 migrations while migrating the existing schema through V16.
+- Maven: 173 tests, 0 failures, 0 errors, 0 skipped; `BUILD SUCCESS`.
+- Production-profile JAR health, landing-page, and register-CSRF smoke passed.
+- Docker image build passed.
+- Production-profile Docker runtime health smoke passed against the ephemeral PostgreSQL service; container health, actuator health, landing page, and register CSRF token checks passed.
+
+### CodeQL
+
+[Run 46226502393](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46226502393): **FAIL CLOSED**.
+
+| Job | Job ID | Result |
+|---|---:|---|
+| Analyze Java security | `141232656197` | FAIL — 3 missing-start-node errors |
+| Isolated CSRF reproduction | `141232656457` | FAIL — 4 missing-start-node errors |
+| Publish validated SARIF | `141233024742` | SKIPPED as required |
+
+The combined application database reports missing path-graph start nodes `edit`, `registerPage`, and `loginPage`. The isolated fixture reports `editSelfEdgeProbe`, `edit`, `registerPage`, and `loginPage`. The CodeQL analyze steps complete, but the separate CLI re-interpretation gate fails. The SARIF metadata validators pass; staging and publication are skipped because the path-graph gate failed.
+
+Artifacts downloaded from that run:
+
+- Combined triage: [15295728154](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46226502393/artifacts/15295728154).
+- Isolated fixture: [15296148347](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46226502393/artifacts/15296148347).
+
+Direct ZIP inspection recorded SARIF 2.1.0 and `executionSuccessful: true` in both raw outputs. Combined SARIF has 11 results from other rules and 0 official CSRF results; the fixture has exactly 4 diagnostic self-edge results and 0 official CSRF results. The path-graph errors are present in CodeQL CLI logs, not as error-level SARIF invocation notifications. Therefore zero official CSRF results must **not** be interpreted as a clean or complete CSRF analysis.
+
+## Source-level hypothesis for upstream review
+
+At CodeQL tag `codeql-cli/v2.27.6`:
+
+- `CsrfUnprotectedRequestTypeQuery.qll`, blob `80d100d3d9e11b538720bfb177639148d73074b6`.
+- `CsrfUnprotectedRequestType.ql`, blob `cf5c0b385ccf2ac006ba7befb930c705d9e4480a`.
+
+The QLL defines `unprotectedNameBasedStateChange` with `sinkMethod = sourceMethod`. The official path query exposes only `relevantEdge(pred, succ)`; that relation requires a CallGraph edge and reverse flow at both endpoints. The diagnostic query adds `pred = succ and unprotectedStateChange(pred, succ)` as an explicit self-edge and serializes four fixture results, while the official rule still produces zero CSRF results and the path-graph errors remain.
+
+This is a reproducible source-level hypothesis for the missing-node export behavior, **not** maintainer acceptance, a confirmed upstream defect, or proof that the read-only fixture handlers are exploitable. Upstream [CodeQL PR #20083](https://github.com/github/codeql/pull/20083), merged 2025-07-18, introduced `relevantEdge` pruning to reduce path-graph output; it is relevant history, not an accepted fix for this repository's reproduction.
+
+## Safety and acceptance
+
+- Do not suppress `java/csrf-unprotected-request-type`, rename handlers to evade the heuristic, weaken CSRF, or publish diagnostic results as official alerts.
+- Keep Issue #13 and PR #62 open/Draft until the official path graph is valid or a reviewed exception with alternative controls is accepted.
+- Independent browser-session CSRF testing, webhook HMAC/replay/idempotency/concurrency review, published Code Scanning alert review, branch protection, and repository-owner/security review remain separate acceptance gates.
+- No production deployment, real transaction, artificial engagement, secrets, or production data are used by this fixture.
