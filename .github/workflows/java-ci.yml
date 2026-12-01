@@ -47,6 +47,20 @@ jobs:
           path: target/site/jacoco/
           if-no-files-found: warn
           retention-days: 7
+      - name: Prepare artifact-action round-trip payload
+        run: printf 'growlab-artifact-smoke\\n' > "$RUNNER_TEMP/growlab-artifact-smoke.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: artifact-action-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/growlab-artifact-smoke.txt
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: artifact-action-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/artifact-action-smoke-download
+      - name: Verify artifact-action round-trip
+        run: cmp "$RUNNER_TEMP/growlab-artifact-smoke.txt" "$RUNNER_TEMP/artifact-action-smoke-download/growlab-artifact-smoke.txt"
       - name: Package application
         run: test -f target/fbservice-0.0.1-SNAPSHOT.jar
       - name: Launch production JAR smoke test
