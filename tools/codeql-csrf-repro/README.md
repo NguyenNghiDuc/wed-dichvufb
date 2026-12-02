@@ -87,3 +87,34 @@ This is a reproducible source-level hypothesis for the missing-node export behav
 - Keep Issue #13 and PR #62 open/Draft until the official path graph is valid or a reviewed exception with alternative controls is accepted.
 - Independent browser-session CSRF testing, webhook HMAC/replay/idempotency/concurrency review, published Code Scanning alert review, branch protection, and repository-owner/security review remain separate acceptance gates.
 - No production deployment, real transaction, artificial engagement, secrets, or production data are used by this fixture.
+
+## Exact-head evidence — 2026-12-02
+
+- PR #62 head: 09d832ae4934122d661879e5305d7c9880c23ebc.
+- Main/base: 084f85dcaf1b39553298da18e021b7cbd688c990.
+- The path-log guard was hardened in b85d316fe13e9030a8312452b92d68110f464aac; 12 local unit tests and the exact-head CI test step passed. It now requires the official query interpretation and SARIF export markers, detects warning/note and multi-line path-graph failures, and de-duplicates GitHub runner annotation copies.
+- 09d832ae4934122d661879e5305d7c9880c23ebc resolves the CLI from CODEQL_DIST first (with a RUNNER_TEMP fallback) and waits for artifact catalog visibility before downloading by immutable artifact ID.
+
+### Java CI
+
+[Run 46808620425](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46808620425), job 143212861767: **PASS**.
+
+- Temurin Java 17.0.21+2; application runtime Java 17.0.21.1.
+- PostgreSQL 16.16; Flyway validated and applied 16 migrations through V16. The upgrade fixture migrated V11 to V16 after validating 17 migrations.
+- Maven: 173 tests, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS.
+- Artifact round-trip, production-profile JAR smoke, Docker build, and production-profile Docker runtime health smoke: **PASS**.
+
+### CodeQL
+
+[Run 46808620465](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46808620465): **FAIL CLOSED**.
+
+- Combined job 143212862148: 3 distinct path-graph errors (edit, registerPage, loginPage).
+- Isolated fixture job 143212861861: 4 distinct path-graph errors (editSelfEdgeProbe, edit, registerPage, loginPage).
+- Publisher job 143213527077: **SKIPPED**.
+- Combined artifact [15568798612](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46808620465/artifacts/15568798612): 11 non-CSRF results and 0 official CSRF results; upload SARIF has 0 results.
+- Fixture artifact [15569749493](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46808620465/artifacts/15569749493): exactly 4 diagnostic self-edge results and 0 official CSRF results.
+- Both re-interpreted SARIF files are 2.1.0, report successful execution, and have no error-level SARIF notifications. The CLI logs still contain the path-graph errors, so zero official findings is not a clean scan.
+
+The previous intermediate run exposed two workflow issues: CLI lookup searched only RUNNER_TEMP, and artifact download raced the run catalog. Both are fixed in 09d832a and verified by the exact-head runs.
+
+**Decision: keep PR #62 Draft.** Main remains 084f85dcaf1b39553298da18e021b7cbd688c990. The official CSRF path graph, upstream maintainer review, published-alert owner review, main branch protection, browser-session CSRF staging, webhook HMAC review, and W9 owner review remain blockers.

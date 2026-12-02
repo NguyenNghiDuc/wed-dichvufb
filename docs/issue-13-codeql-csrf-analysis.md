@@ -406,3 +406,64 @@ Artifacts were downloaded and parsed directly:
 - The only open upstream CodeQL PR found directly related to the query history is merged PR [#20083](https://github.com/github/codeql/pull/20083); no matching open upstream issue was found by the exact error/query search. No upstream issue was created.
 
 **Decision:** PR #62 remains Draft and Issue #13 remains open. The Docker runtime blocker is now closed for CI, but the official CodeQL path-graph blocker, branch protection, published-alert owner review, browser-session CSRF staging, webhook HMAC replay/idempotency/concurrency review, and W9 owner review remain open. No production deployment, real payment, artificial engagement, secrets, force push, or main write occurred.
+
+## 17. 2026-12-02 — path-log guard hardening and exact-head CI
+
+Current exact head: 09d832ae4934122d661879e5305d7c9880c23ebc.
+Main/base remains 084f85dcaf1b39553298da18e021b7cbd688c990.
+PR #62 remains OPEN · DRAFT · not merged (40 commits ahead / 0 behind at this check).
+
+### Changes on the Draft branch
+
+- b85d316fe13e9030a8312452b92d68110f464aac: hardened scripts/check_codeql_path_graph_log.py. The gate now requires an explicit interpretation marker for java/csrf-unprotected-request-type and a SARIF-export completion marker, detects ERROR/WARNING/WARN/NOTE path-graph failures including wrapped lines, and de-duplicates GitHub Actions annotation copies by missing node. Added 12 unit tests for positive, negative, multi-line, warning/note, duplicate-annotation, and fail-closed cases. All 12 passed locally; the Java CI test step passed on the exact head.
+- 09d832ae4934122d661879e5305d7c9880c23ebc: fixed the CodeQL CLI lookup to prefer the CodeQL Action-provided CODEQL_DIST/codeql and retain the RUNNER_TEMP fallback. The previous run proved the CLI was installed in the tool cache, not under RUNNER_TEMP. Added a 5-second catalog-visibility wait before the same-run artifact-ID download; the artifact round-trip then passed.
+
+### Exact-head Java CI
+
+[Run 46808620425](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46808620425), job 143212861767: **PASS**.
+
+- Temurin Java 17.0.21+2; application logs confirm Java 17.0.21.1.
+- PostgreSQL 16.16.
+- Flyway guard: 16 versioned migrations; main schema successfully validated and applied 16 migrations through V16.
+- Upgrade fixture: migrated a schema from V11, validated 17 migrations, and applied five migrations to V16.
+- Maven: 173 tests, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS.
+- Artifact upload/download round-trip: PASS after the catalog-visibility wait.
+- Production-profile JAR smoke: PASS.
+- Docker build and production-profile Docker runtime health smoke against ephemeral PostgreSQL: PASS.
+
+### Exact-head CodeQL
+
+[Run 46808620465](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46808620465): **FAIL CLOSED**, as required while the official path graph is invalid.
+
+| Job | Job ID | Result |
+|---|---:|---|
+| Analyze Java security | 143212862148 | FAIL — 3 distinct missing-start-node errors |
+| Isolated CSRF reproduction | 143212861861 | FAIL — 4 distinct missing-start-node errors |
+| Publish validated SARIF | 143213527077 | SKIPPED |
+
+The CLI lookup now succeeds with CodeQL CLI 2.27.6 from the CodeQL Action tool cache. The new parser executes on the actual logs and reports exactly three combined errors (edit, registerPage, loginPage) and four fixture errors (editSelfEdgeProbe, edit, registerPage, loginPage). SARIF metadata validation passes; publisher remains skipped because the path-graph gate fails.
+
+Artifacts were downloaded and parsed directly:
+
+- Combined triage artifact [15568798612](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46808620465/artifacts/15568798612): re-interpreted SARIF 2.1.0 has the official CSRF rule definition, 11 results from other rules, and 0 official CSRF results. The post-processed upload SARIF contains 0 results.
+- Isolated fixture artifact [15569749493](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46808620465/artifacts/15569749493): re-interpreted SARIF 2.1.0 has the official CSRF rule definition, exactly 4 diagnostic self-edge results, and 0 official CSRF results.
+
+Both re-interpreted SARIF files report executionSuccessful: true and no error-level SARIF invocation notifications. The missing-start-node errors are present in the CodeQL CLI logs. Zero official CSRF results must not be treated as a clean analysis.
+
+### Failed intermediate run and correction
+
+On the prior parser-only head b85d316fe13e9030a8312452b92d68110f464aac:
+- Java CI [46808184098](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46808184098) passed Maven tests but stopped at the artifact download because the just-finalized artifact had not yet appeared in the run catalog.
+- CodeQL [46808184058](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46808184058) stopped because the CLI lookup searched only RUNNER_TEMP.
+Both workflow defects were corrected in 09d832a and verified by the exact-head runs above.
+
+### Main baseline and remaining acceptance gates
+
+- Main SHA is unchanged: 084f85dcaf1b39553298da18e021b7cbd688c990.
+- Latest main CodeQL run [46430941508](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/46430941508), dated 2026-11-30, reports workflow SUCCESS while its job log contains the same three path-graph errors and exports SARIF. This is the false-green baseline for Issue #13.
+- Latest visible main Java CI remains [39548204218](https://github.com/NguyenNghiDuc/wed-dichvufb/actions/runs/39548204218), dated 2026-10-21; it is not a fresh validation of current main.
+- Main branch metadata still reports protected: false; the rulesets collection is empty. Required checks are not enforced.
+- Code Scanning alert/analysis endpoints are not exposed to this connector, so a repository owner/security reviewer must inspect the published alerts.
+- No upstream CodeQL maintainer has accepted a fix. Browser-session CSRF staging, webhook HMAC/replay/idempotency/concurrency review, and W9 owner coordination remain open.
+
+**Decision: keep PR #62 Draft and Issue #13 open. Do not merge main.** The official CSRF query remains enabled; no diagnostic result is presented as an official finding. No production deployment, real transaction, artificial engagement, repository secret, force push, or direct main write occurred.
