@@ -50,11 +50,17 @@ jobs:
           DB_LOCATIONS: ${{ steps.analyze.outputs.db-locations }}
         run: |
           set -euo pipefail
-          CODEQL_BIN="$(find "$RUNNER_TEMP" -type f -path '*/codeql/codeql' -print -quit)"
+          CODEQL_BIN=""
+          if [ -n "${CODEQL_DIST:-}" ] && [ -x "${CODEQL_DIST}/codeql" ]; then
+            CODEQL_BIN="${CODEQL_DIST}/codeql"
+          else
+            CODEQL_BIN="$(find "$RUNNER_TEMP" -type f -path '*/codeql/codeql' -print -quit)"
+          fi
           if [ -z "$CODEQL_BIN" ] || [ ! -x "$CODEQL_BIN" ]; then
-            echo "::error::CodeQL CLI binary not found under RUNNER_TEMP"
+            echo "::error::CodeQL CLI binary not found in CODEQL_DIST or RUNNER_TEMP"
             exit 1
           fi
+          echo "Using CodeQL CLI at $CODEQL_BIN"
           "$CODEQL_BIN" version
           DB_PATH="$(python3 -c 'import json,os; print(json.loads(os.environ["DB_LOCATIONS"])["java"])')"
           if [ ! -d "$DB_PATH/results" ]; then
@@ -168,11 +174,17 @@ jobs:
           DB_LOCATIONS: ${{ steps.analyze.outputs.db-locations }}
         run: |
           set -euo pipefail
-          CODEQL_BIN="$(find "$RUNNER_TEMP" -type f -path '*/codeql/codeql' -print -quit)"
+          CODEQL_BIN=""
+          if [ -n "${CODEQL_DIST:-}" ] && [ -x "${CODEQL_DIST}/codeql" ]; then
+            CODEQL_BIN="${CODEQL_DIST}/codeql"
+          else
+            CODEQL_BIN="$(find "$RUNNER_TEMP" -type f -path '*/codeql/codeql' -print -quit)"
+          fi
           if [ -z "$CODEQL_BIN" ] || [ ! -x "$CODEQL_BIN" ]; then
-            echo "::error::CodeQL CLI binary not found under RUNNER_TEMP"
+            echo "::error::CodeQL CLI binary not found in CODEQL_DIST or RUNNER_TEMP"
             exit 1
           fi
+          echo "Using CodeQL CLI at $CODEQL_BIN"
           "$CODEQL_BIN" version
           DB_PATH="$(python3 -c 'import json,os; print(json.loads(os.environ["DB_LOCATIONS"])["java"])')"
           if [ ! -d "$DB_PATH/results" ] || ! find "$DB_PATH/results" -type f -name '*.bqrs' -print -quit | grep -q .; then
