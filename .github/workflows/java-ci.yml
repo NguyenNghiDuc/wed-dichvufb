@@ -26,6 +26,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Verify Flyway version-guard tests
         run: python3 -m unittest discover -s scripts -p 'test_flyway_collision_check.py' -v
+      - name: Test CodeQL SARIF validator
+        run: python3 -m unittest discover -s scripts -p 'test_codeql_sarif_validator.py' -v
+      - name: Test CodeQL path-graph log guard
+        run: python3 -m unittest discover -s scripts -p 'test_codeql_path_graph_log.py' -v
       - name: Reject colliding Flyway migrations
         run: python3 scripts/flyway_collision_check.py
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -37,12 +41,29 @@ jobs:
         run: mvn -B --no-transfer-progress clean verify
       - name: Publish test coverage for review
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jacoco-report
           path: target/site/jacoco/
           if-no-files-found: warn
           retention-days: 7
+      - name: Prepare artifact-action round-trip payload
+        run: printf 'growlab-artifact-smoke\\n' > "$RUNNER_TEMP/growlab-artifact-smoke.txt"
+      - id: upload-artifact-smoke
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: artifact-action-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/growlab-artifact-smoke.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for finalized artifact to appear in the run catalog
+        run: sleep 5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.upload-artifact-smoke.outputs.artifact-id }}
+          path: ${{ runner.temp }}/artifact-action-smoke-download
+      - name: Verify artifact-action round-trip
+        run: cmp "$RUNNER_TEMP/growlab-artifact-smoke.txt" "$RUNNER_TEMP/artifact-action-smoke-download/growlab-artifact-smoke.txt"
       - name: Package application
         run: test -f target/fbservice-0.0.1-SNAPSHOT.jar
       - name: Launch production JAR smoke test
@@ -52,15 +73,69 @@ jobs:
           DB_USERNAME: growlab
           DB_PASSWORD: testpass
         run: |
+          set -euo pipefail
           java -jar target/fbservice-0.0.1-SNAPSHOT.jar >/tmp/growlab-startup.log 2>&1 &
           APP_PID=$!
-          trap 'kill "$APP_PID" || true' EXIT
+          cleanup() {
+            kill "$APP_PID" 2>/dev/null || true
+            wait "$APP_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
           for i in {1..40}; do
             if curl -fsS http://127.0.0.1:8080/actuator/health >/tmp/health.json; then break; fi
             sleep 2
           done
           grep -q 'UP' /tmp/health.json || { cat /tmp/growlab-startup.log; exit 1; }
-          curl -fsS http://127.0.0.1:8080/ | grep -q GrowLab
-          curl -fsS http://127.0.0.1:8080/register | grep -q csrf
+          curl -fsS http://127.0.0.1:8080/ >/tmp/growlab-root.html
+          grep -q GrowLab /tmp/growlab-root.html
+          curl -fsS http://127.0.0.1:8080/register >/tmp/growlab-register.html
+          grep -q csrf /tmp/growlab-register.html
       - name: Validate Docker image
         run: docker build -t growlab-ci:latest .
+      - name: Run production Docker container health smoke
+        env:
+          DB_URL: jdbc:postgresql://127.0.0.1:5432/growlab_ci
+          DB_USERNAME: growlab
+          DB_PASSWORD: testpass
+        run: |
+          set -euo pipefail
+          docker run --detach --rm \
+            --name growlab-runtime-smoke \
+            --network host \
+            --health-cmd='wget -q --spider http://127.0.0.1:8080/actuator/health' \
+            --health-interval=2s \
+            --health-timeout=3s \
+            --health-start-period=10s \
+            --health-retries=30 \
+            -e SPRING_PROFILES_ACTIVE=prod \
+            -e DB_URL="$DB_URL" \
+            -e DB_USERNAME="$DB_USERNAME" \
+            -e DB_PASSWORD="$DB_PASSWORD" \
+            growlab-ci:latest
+          cleanup() {
+            docker stop growlab-runtime-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          health=""
+          for _ in {1..60}; do
+            health="$(docker inspect --format='{{.State.Health.Status}}' growlab-runtime-smoke 2>/dev/null || true)"
+            if [ "$health" = healthy ]; then break; fi
+            if [ "$health" = unhealthy ] || [ -z "$health" ]; then
+              docker inspect growlab-runtime-smoke || true
+              docker logs growlab-runtime-smoke || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$health" != healthy ]; then
+            docker inspect growlab-runtime-smoke || true
+            docker logs growlab-runtime-smoke || true
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:8080/actuator/health >/tmp/growlab-docker-health.json
+          grep -q 'UP' /tmp/growlab-docker-health.json
+          curl -fsS http://127.0.0.1:8080/ >/tmp/growlab-docker-root.html
+          grep -q GrowLab /tmp/growlab-docker-root.html
+          curl -fsS http://127.0.0.1:8080/register >/tmp/growlab-docker-register.html
+          grep -q csrf /tmp/growlab-docker-register.html
+          echo "Production-profile Docker runtime health smoke passed."
